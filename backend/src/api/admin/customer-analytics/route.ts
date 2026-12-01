@@ -2,18 +2,33 @@ import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/frame
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { z } from "@medusajs/framework/zod";
 
-const CustomerAnalyticsQuerySchema = z.object({
-  start_date: z.string(),
-  end_date: z.string(),
-  customer_id: z.string()
-});
+// Longest chart range accepted; the chart has one point per day.
+const MAX_RANGE_DAYS = 3 * 366;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const isValidDate = (value: string) => !Number.isNaN(Date.parse(value));
+
+const CustomerAnalyticsQuerySchema = z
+  .object({
+    start_date: z.string().refine(isValidDate, { message: "start_date must be a valid date" }),
+    end_date: z.string().refine(isValidDate, { message: "end_date must be a valid date" }),
+    customer_id: z.string().min(1)
+  })
+  // Range checks pass when a date is invalid; the field check above reports that.
+  .refine((q) => !(Date.parse(q.end_date) < Date.parse(q.start_date)), {
+    message: "end_date must be on or after start_date"
+  })
+  .refine((q) => !(Date.parse(q.end_date) - Date.parse(q.start_date) > MAX_RANGE_DAYS * DAY_MS), {
+    message: `Date range cannot exceed ${MAX_RANGE_DAYS} days`
+  });
 
 export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) => {
   try {
     // Validate query parameters
     const result = CustomerAnalyticsQuerySchema.safeParse(req.query);
     if (!result.success) {
-      return res.status(400).json({ message: "Start date, end date, and customer ID are required" });
+      const message = result.error.issues.map((issue) => issue.message).join("; ");
+      return res.status(400).json({ message: message || "Start date, end date, and customer ID are required" });
     }
 
     const { start_date, end_date, customer_id } = result.data;
@@ -21,7 +36,9 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
     // Get the query service from the request scope
     const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
 
-    // Get this customer's non-canceled orders with line items
+    // Get this customer's placed orders with line items. Canceled orders are
+    // excluded, and so are draft orders (quote requests create one), which
+    // are not spend until the quote is accepted.
     const { data: validOrders } = await query.graph({
       entity: "order",
       fields: [
@@ -37,7 +54,8 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
       ],
       filters: {
         customer_id,
-        status: { $ne: "canceled" }
+        is_draft_order: false,
+        status: { $nin: ["canceled", "draft"] }
       }
     });
 

@@ -1,7 +1,7 @@
 import { defineRouteConfig } from "@medusajs/admin-sdk";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { sdk } from "../../lib/client";
-import { Input, Button, Select, Container, Heading, Switch, StatusBadge, DatePicker } from "@medusajs/ui";
+import { Input, Button, Select, Container, Heading, Switch, StatusBadge, DatePicker, toast } from "@medusajs/ui";
 import { AdminCustomer } from "@medusajs/types";
 import { ChartBar, ArrowUpRightMini } from "@medusajs/icons";
 
@@ -27,6 +27,8 @@ const CustomerAnalyticsPage = () => {
   const [selectedCustomer, setSelectedCustomer] = useState<string>("");
   // Kept separately because the search results can change after a customer is selected
   const [selectedCustomerRecord, setSelectedCustomerRecord] = useState<AdminCustomer | null>(null);
+  const selectedCustomerIdRef = useRef<string>("");
+  const [isSavingApproval, setIsSavingApproval] = useState(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isApproved, setIsApproved] = useState(false);
   const [LineChart, setLineChart] = useState<any>(null);
@@ -138,6 +140,7 @@ const CustomerAnalyticsPage = () => {
   }, [searchQuery]);
 
   const handleSelectCustomer = (customer: AdminCustomer) => {
+    selectedCustomerIdRef.current = customer.id;
     setSelectedCustomer(customer.id);
     setSelectedCustomerRecord(customer);
     setIsApproved(Boolean(customer.metadata?.approved));
@@ -235,19 +238,30 @@ const CustomerAnalyticsPage = () => {
   };
 
   const handleApprovalToggle = async (checked: boolean) => {
-    if (!selectedCustomer) return;
+    // Capture the customer being changed: the selection can change before the save returns.
+    const customerId = selectedCustomer;
+    if (!customerId || isSavingApproval) return;
+
+    const previous = isApproved;
     setIsApproved(checked);
+    setIsSavingApproval(true);
 
     try {
-      const metadata = {
-        ...selectedCustomerRecord?.metadata,
-        approved: checked
-      };
-      await sdk.admin.customer.update(selectedCustomer, { metadata });
-      setSelectedCustomerRecord(prev => (prev ? { ...prev, metadata } : prev));
-      setCustomers(prev => prev.map(c => (c.id === selectedCustomer ? { ...c, metadata } : c)));
+      // Send only the changed key: Medusa merges metadata on the server, so
+      // sending a stale copy of the rest would revert edits made elsewhere.
+      const { customer: updated } = await sdk.admin.customer.update(customerId, {
+        metadata: { approved: checked },
+      });
+      setCustomers(prev => prev.map(c => (c.id === customerId ? { ...c, metadata: updated.metadata } : c)));
+      setSelectedCustomerRecord(prev => (prev?.id === customerId ? { ...prev, metadata: updated.metadata } : prev));
     } catch (error) {
       console.error("Failed to update customer:", error);
+      if (selectedCustomerIdRef.current === customerId) {
+        setIsApproved(previous);
+      }
+      toast.error("Failed to update approval status");
+    } finally {
+      setIsSavingApproval(false);
     }
   };
 
@@ -313,9 +327,20 @@ const CustomerAnalyticsPage = () => {
             </div>
             {selectedCustomer && (
               <div className="mt-4">
-                <h3 className="text-sm font-medium mb-2">Approval Status</h3>
+                <h3 className="text-sm font-medium mb-2">
+                  Approval Status
+                  {selectedCustomerRecord && (
+                    <span className="ml-2 font-normal text-ui-fg-subtle">
+                      for {selectedCustomerRecord.email}
+                    </span>
+                  )}
+                </h3>
                 <div className="flex items-center">
-                  <Switch checked={isApproved} onCheckedChange={handleApprovalToggle} />
+                  <Switch
+                    checked={isApproved}
+                    disabled={isSavingApproval}
+                    onCheckedChange={handleApprovalToggle}
+                  />
                   <StatusBadge className="ml-2" color={isApproved ? "green" : "red"}>
                     {isApproved ? "Approved" : "Not Approved"}
                   </StatusBadge>
