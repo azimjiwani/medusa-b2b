@@ -21,9 +21,17 @@ interface OrderPaymentData {
   reminder_last_sent_at: string | null;
 }
 
+interface PaymentsSummary {
+  total_customers: number;
+  total_order_total: number;
+  total_paid: number;
+  total_outstanding: number;
+}
+
 interface PaymentsResponse {
   orders: OrderPaymentData[];
   count: number;
+  summary?: PaymentsSummary;
   offset: number;
   limit: number;
 }
