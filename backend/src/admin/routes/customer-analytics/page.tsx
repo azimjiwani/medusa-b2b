@@ -25,6 +25,8 @@ const CustomerAnalyticsPage = () => {
   });
   const [customers, setCustomers] = useState<AdminCustomer[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<string>("");
+  // Kept separately because the search results can change after a customer is selected
+  const [selectedCustomerRecord, setSelectedCustomerRecord] = useState<AdminCustomer | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isApproved, setIsApproved] = useState(false);
   const [LineChart, setLineChart] = useState<any>(null);
@@ -109,34 +111,37 @@ const CustomerAnalyticsPage = () => {
     loadChartComponents();
   }, []);
 
-  // Filter customers based on search query
-  const filteredCustomers = customers.filter(customer => 
-    customer.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    `${customer.first_name} ${customer.last_name}`.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  // Fetch customers on component mount
+  // Search customers on the server (debounced) so every customer is reachable,
+  // not just the first page the list endpoint returns.
   useEffect(() => {
-    const fetchCustomers = async () => {
+    let cancelled = false;
+    const q = searchQuery.trim();
+    const timeout = setTimeout(async () => {
       try {
-        const response = await sdk.admin.customer.list();
-        setCustomers(response.customers || []);
+        const response = await sdk.admin.customer.list({
+          ...(q ? { q } : {}),
+          limit: 50,
+          order: "-created_at",
+        });
+        if (!cancelled) {
+          setCustomers(response.customers || []);
+        }
       } catch (error) {
         console.error("Error fetching customers:", error);
       }
-    };
-    fetchCustomers();
-  }, []);
+    }, q ? 300 : 0);
 
-  // Add effect to update approval state when customer changes
-  useEffect(() => {
-    if (selectedCustomer) {
-      const customer = customers.find(c => c.id === selectedCustomer);
-      if (customer?.metadata) {
-        setIsApproved(Boolean(customer.metadata.approved));
-      }
-    }
-  }, [selectedCustomer, customers]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [searchQuery]);
+
+  const handleSelectCustomer = (customer: AdminCustomer) => {
+    setSelectedCustomer(customer.id);
+    setSelectedCustomerRecord(customer);
+    setIsApproved(Boolean(customer.metadata?.approved));
+  };
 
   const fetchChartData = async () => {
     if (!selectedCustomer) return;
@@ -234,13 +239,13 @@ const CustomerAnalyticsPage = () => {
     setIsApproved(checked);
 
     try {
-      const customer = customers.find(c => c.id === selectedCustomer);
-      await sdk.admin.customer.update(selectedCustomer, {
-        metadata: { 
-          ...customer?.metadata, 
-          approved: checked
-        },
-      });
+      const metadata = {
+        ...selectedCustomerRecord?.metadata,
+        approved: checked
+      };
+      await sdk.admin.customer.update(selectedCustomer, { metadata });
+      setSelectedCustomerRecord(prev => (prev ? { ...prev, metadata } : prev));
+      setCustomers(prev => prev.map(c => (c.id === selectedCustomer ? { ...c, metadata } : c)));
     } catch (error) {
       console.error("Failed to update customer:", error);
     }
@@ -285,14 +290,14 @@ const CustomerAnalyticsPage = () => {
               />
             </div>
             <div className="mt-2 max-h-60 overflow-y-auto border border-ui-border-base rounded-md bg-ui-bg-subtle">
-              {filteredCustomers.length > 0 ? (
-                filteredCustomers.map((customer) => (
+              {customers.length > 0 ? (
+                customers.map((customer) => (
                   <div
                     key={customer.id}
                     className={`px-4 py-2 cursor-pointer hover:bg-ui-bg-base-hover transition-colors ${
                       selectedCustomer === customer.id ? 'bg-ui-bg-highlight' : ''
                     }`}
-                    onClick={() => setSelectedCustomer(customer.id)}
+                    onClick={() => handleSelectCustomer(customer)}
                   >
                     <div className="font-medium">{customer.email}</div>
                     <div className="text-sm text-ui-fg-subtle">

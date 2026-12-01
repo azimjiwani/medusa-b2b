@@ -21,8 +21,8 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
     // Get the query service from the request scope
     const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
 
-    // Get all orders for the customer with line items
-    const { data: orders } = await query.graph({
+    // Get this customer's non-canceled orders with line items
+    const { data: validOrders } = await query.graph({
       entity: "order",
       fields: [
         "created_at",
@@ -34,14 +34,12 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
         "items.product_title",
         "items.quantity",
         "items.unit_price"
-      ]
+      ],
+      filters: {
+        customer_id,
+        status: { $ne: "canceled" }
+      }
     });
-
-    // Filter orders for the specific customer
-    const customerOrders = orders.filter((order: any) => order.customer_id === customer_id);
-
-    // Filter out canceled orders
-    const validOrders = customerOrders.filter((order: any) => order.status !== "canceled");
 
     const now = new Date();
 
