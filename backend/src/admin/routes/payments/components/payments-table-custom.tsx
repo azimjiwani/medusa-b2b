@@ -54,20 +54,14 @@ export const PaymentsTableCustom = () => {
 
   const columns = usePaymentsTableColumns(expandedRows, toggleRow);
 
-  // Calculate summary statistics
-  const summaryStats = useMemo(() => {
-    const totalCustomers = customerGroups.length;
-    const totalOrderTotal = customerGroups.reduce((sum: number, customer: any) => sum + customer.total_order_total, 0);
-    const totalPaid = customerGroups.reduce((sum: number, customer: any) => sum + customer.total_paid, 0);
-    const totalOutstanding = customerGroups.reduce((sum: number, customer: any) => sum + customer.total_outstanding, 0);
-    
-    return {
-      totalCustomers,
-      totalOrderTotal,
-      totalPaid,
-      totalOutstanding
-    };
-  }, [customerGroups]);
+  // Summary across every matching customer (computed on the server, not
+  // just the customers on the current page)
+  const summaryStats = {
+    totalCustomers: data?.summary?.total_customers ?? 0,
+    totalOrderTotal: data?.summary?.total_order_total ?? 0,
+    totalPaid: data?.summary?.total_paid ?? 0,
+    totalOutstanding: data?.summary?.total_outstanding ?? 0,
+  };
 
   // Flatten data for the table - include customer groups and their expanded orders
   const flattenedData = useMemo(() => {

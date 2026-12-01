@@ -23,8 +23,10 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
     const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
     const paymentService = req.scope.resolve(Modules.PAYMENT);
 
-    // Get all orders with customer and payment information
-    const { data: orders } = await query.graph({
+    // Get placed orders with customer and payment information. Canceled
+    // orders are excluded, and so are draft orders (quote requests create
+    // one), which are not owed until the quote is accepted.
+    const { data: validOrders } = await query.graph({
       entity: "order",
       fields: [
         "id",
@@ -42,14 +44,32 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
         "metadata",
         "payment_collections.*",
         "payment_collections.payments.*"
-      ]
+      ],
+      filters: {
+        is_draft_order: false,
+        status: { $nin: ["canceled", "draft"] }
+      }
     });
 
-    console.log("Total orders fetched:", orders.length);
-
-    // Filter out canceled orders
-    const validOrders = orders.filter((order: any) => order.status !== "canceled");
-    console.log("Valid orders (not canceled):", validOrders.length);
+    // Fetch captures for all payments in one query instead of one per payment
+    const paymentIds = validOrders.flatMap((order: any) =>
+      (order.payment_collections || []).flatMap((pc: any) =>
+        (pc.payments || []).map((payment: any) => payment.id)
+      )
+    );
+    const capturedByPayment = new Map<string, number>();
+    if (paymentIds.length) {
+      const captures = await paymentService.listCaptures(
+        { payment_id: paymentIds },
+        { select: ["id", "amount", "payment_id"] }
+      );
+      for (const capture of captures as any[]) {
+        capturedByPayment.set(
+          capture.payment_id,
+          (capturedByPayment.get(capture.payment_id) || 0) + (Number(capture.amount) || 0)
+        );
+      }
+    }
 
     // Process each order individually and group by customer
     const customerGroups: Record<string, any> = {};
@@ -61,21 +81,7 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
       const payments = order.payment_collections?.flatMap((pc: any) => pc.payments || []) || [];
       
       for (const payment of payments) {
-        try {
-          // Get all captures for this payment
-          const captures = await paymentService.listCaptures({
-            payment_id: payment.id
-          });
-          
-          // Sum up all capture amounts
-          const paymentTotal = captures.reduce((sum: number, capture: any) => {
-            return sum + (Number(capture.amount) || 0);
-          }, 0);
-          
-          totalPaid += paymentTotal;
-        } catch (error) {
-          console.error(`Error fetching captures for payment ${payment.id}:`, error);
-        }
+        totalPaid += capturedByPayment.get(payment.id) || 0;
       }
       
       const orderTotal = Number(order.total) || 0;
@@ -142,8 +148,6 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
       is_customer_group: true
     }));
 
-    console.log("Orders processed:", orderData.length);
-
     // Apply search filter
     let filteredOrders = orderData;
     if (q) {
@@ -156,7 +160,6 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
           order.order_number.toString().includes(searchTerm)
         )
       );
-      console.log("Customer groups after search filter:", filteredOrders.length);
     }
 
     // Apply sorting
@@ -234,11 +237,22 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
     const offsetNum = parseInt(offset);
     const paginatedOrders = filteredOrders.slice(offsetNum, offsetNum + limitNum);
 
-    console.log("Final response - customer groups:", paginatedOrders.length, "total count:", filteredOrders.length);
+    // Summary across every matching customer, not just the current page
+    const summary = filteredOrders.reduce(
+      (acc: any, customer: any) => {
+        acc.total_customers += 1;
+        acc.total_order_total += customer.total_order_total;
+        acc.total_paid += customer.total_paid;
+        acc.total_outstanding += customer.total_outstanding;
+        return acc;
+      },
+      { total_customers: 0, total_order_total: 0, total_paid: 0, total_outstanding: 0 }
+    );
 
     return res.json({
       orders: paginatedOrders,
       count: filteredOrders.length,
+      summary,
       offset: offsetNum,
       limit: limitNum
     });
