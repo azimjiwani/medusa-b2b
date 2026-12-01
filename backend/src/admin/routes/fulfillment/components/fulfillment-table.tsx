@@ -12,7 +12,14 @@ export const FulfillmentsTable = () => {
     pageSize: PAGE_SIZE,
   });
 
-  const { orders, isPending, count } = useOrders({q: searchParams.created_at, order: "-created_at"});
+  // Pass the table's paging, search, sort and date filters through to the API.
+  // Without limit/offset the API returns its default first page of 20 orders.
+  // fulfillment_status is left out: /admin/orders does not accept it.
+  const { fulfillment_status, ...orderQuery } = searchParams;
+  const { orders, isPending, count } = useOrders({
+    ...orderQuery,
+    order: orderQuery.order ?? "-created_at",
+  });
 
   const columns = useFulfillmentTableColumns();
   const filters = useFulfillmentTableFilters();
