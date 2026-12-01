@@ -39,30 +39,28 @@ const ProductAnalyticsPage = () => {
   const chartRef = useRef<HTMLDivElement>(null);
   const [isDarkMode, setIsDarkMode] = useState(false);
 
-  const { products = [], isLoading: isLoadingProducts } = useProducts({
-    fields: "id,title,thumbnail,handle,variants",
-  });
+  // Search on the server (debounced) so every product is reachable, not just
+  // the first page of 50 the list endpoint returns. `q` matches product title,
+  // subtitle and description, and variant title, SKU, barcode, EAN and UPC.
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const q = searchQuery.trim();
+    const timeout = setTimeout(() => setDebouncedSearch(q), q ? 300 : 0);
+    return () => clearTimeout(timeout);
+  }, [searchQuery]);
 
-  // Filter products by search query (title, handle, or SKU)
-  const filteredProducts = React.useMemo(() => {
-    if (!searchQuery.trim()) return products;
-    
-    const query = searchQuery.toLowerCase().trim();
-    return products.filter((product) => {
-      // Search in title
-      if (product.title?.toLowerCase().includes(query)) return true;
-      
-      // Search in handle
-      if (product.handle?.toLowerCase().includes(query)) return true;
-      
-      // Search in variant SKUs
-      if (product.variants?.some((variant: any) => 
-        variant.sku?.toLowerCase().includes(query)
-      )) return true;
-      
-      return false;
-    });
-  }, [products, searchQuery]);
+  const {
+    products: filteredProducts = [],
+    count: matchingProductCount = 0,
+    isLoading: isLoadingProducts,
+  } = useProducts(
+    {
+      fields: "id,title,thumbnail,handle,variants",
+      limit: 50,
+      ...(debouncedSearch ? { q: debouncedSearch } : {}),
+    },
+    { placeholderData: (previous: any) => previous }
+  );
 
   // Helper function to highlight matching text
   const highlightText = (text: string, query: string) => {
@@ -329,7 +327,9 @@ const ProductAnalyticsPage = () => {
             <Heading level="h2" className="text-xl text-ui-fg-base">Search Products</Heading>
             {searchQuery.trim() && (
               <div className="text-sm text-ui-fg-subtle">
-                {filteredProducts.length} of {products.length} products
+                {matchingProductCount > filteredProducts.length
+                  ? `Showing ${filteredProducts.length} of ${matchingProductCount} matches. Refine your search to narrow it down.`
+                  : `${matchingProductCount} ${matchingProductCount === 1 ? "match" : "matches"}`}
               </div>
             )}
           </div>
